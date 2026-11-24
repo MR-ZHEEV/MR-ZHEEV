@@ -1,0 +1,70 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Event Timing cross-origin target check</title>
+<style>
+  body { font: 18px system-ui; margin: 24px; }
+  iframe { width: 520px; height: 280px; border: 3px solid #555; }
+  #status { white-space: pre-wrap; }
+</style>
+<h1>Event Timing target check</h1>
+<p id="status">WAITING</p>
+<iframe id="victim" title="cross-origin victim"></iframe>
+<script>
+const status = document.querySelector('#status');
+const parameters = new URL(location.href).searchParams;
+const victimPort = parameters.get('victim_port');
+document.querySelector('#victim').src = `https://ik.imagekit.io/zheev/desktop-victim.html`;
+window.__eventTimingTargetResult = { verdict: 'WAITING' };
+
+// Registration in the local-root event-handler registry is the producer gate.
+if (parameters.get('listener') !== '0') {
+  document.addEventListener('pointerdown', () => {}, {capture: true, passive: true});
+}
+
+new PerformanceObserver((list) => {
+  for (const entry of list.getEntries()) {
+    try {
+      const target = entry.target;
+      if (!target) {
+        window.__eventTimingTargetResult = {verdict: 'NULL_TARGET', entryName: entry.name};
+        status.textContent = JSON.stringify(window.__eventTimingTargetResult, null, 2);
+        continue;
+      }
+      const foreignDocument = target.ownerDocument;
+      if (foreignDocument === document) {
+        window.__eventTimingTargetResult = {
+          verdict: 'PASS_OWN_TARGET',
+          entryName: entry.name,
+          targetNode: target.nodeName,
+          targetDocumentURL: foreignDocument.URL
+        };
+        status.textContent = JSON.stringify(window.__eventTimingTargetResult, null, 2);
+        continue;
+      }
+      const victimOrigin = new URL(foreignDocument.URL).origin;
+      const secret = foreignDocument.querySelector('#victim-secret').textContent;
+      foreignDocument.body.dataset.modifiedByAttacker = 'true';
+      const script = foreignDocument.createElement('script');
+      script.textContent = "document.body.dataset.scriptOrigin = location.origin";
+      foreignDocument.body.append(script);
+      window.__eventTimingTargetResult = {
+        verdict: 'PASS_UXSS',
+        entryType: entry.entryType,
+        entryName: entry.name,
+        targetNode: target.nodeName,
+        targetDocumentURL: foreignDocument.URL,
+        attackerOrigin: location.origin,
+        victimOrigin,
+        secret,
+        inputTrusted: foreignDocument.body.dataset.clickTrusted === 'true',
+        victimDomWrite: foreignDocument.body.dataset.modifiedByAttacker === 'true',
+        victimScriptExecution:
+            foreignDocument.body.dataset.scriptOrigin === victimOrigin
+      };
+    } catch (error) {
+      window.__eventTimingTargetResult = {verdict: 'ERROR', error: String(error)};
+    }
+    status.textContent = JSON.stringify(window.__eventTimingTargetResult, null, 2);
+  }
+}).observe({type: 'first-input', buffered: true});
+</script>
